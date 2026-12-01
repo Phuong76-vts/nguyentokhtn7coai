@@ -22,13 +22,23 @@ module.exports = async (req, res) => {
   const history = Array.isArray(body.history) ? body.history.slice(-6) : [];
   if (!question) return res.status(400).json({ error: 'empty_question' });
 
-  const contents = history.map(h => ({
-    role: h.role === 'ai' ? 'model' : 'user',
-    parts: [{ text: String(h.text || '').slice(0, 800) }]
-  }));
+  const contents = history
+    .map(h => ({
+      role: h.role === 'ai' ? 'model' : 'user',
+      parts: [{ text: String(h.text || '').slice(0, 800) }]
+    }))
+    .filter(m => m.parts[0].text.trim());
+  // Lịch sử bắt đầu bằng tin của học sinh
+  while (contents.length && contents[0].role === 'model') contents.shift();
   contents.push({ role: 'user', parts: [{ text: `[Ngữ cảnh]\n${context}\n\n[Câu hỏi của học sinh]\n${question}` }] });
 
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+
+  const generationConfig = { temperature: 0.6, maxOutputTokens: 2048 };
+  // Tắt hoặc giảm phần "suy nghĩ" để dành token cho câu trả lời
+  if (model.includes('2.5-flash')) generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  else if (model.startsWith('gemini-3')) generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+
   try {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
       method: 'POST',
@@ -36,14 +46,33 @@ module.exports = async (req, res) => {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: SYSTEM }] },
         contents,
-        generationConfig: { temperature: 0.6, maxOutputTokens: 500 }
+        generationConfig
       })
     });
     const j = await r.json();
-    if (!r.ok) return res.status(502).json({ error: (j.error && j.error.message) || 'gemini_error' });
-    const reply = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || '').join('').trim();
+
+    if (!r.ok) {
+      console.error('Gemini lỗi:', r.status, j.error && j.error.message);
+      if (r.status === 429) {
+        return res.status(200).json({ reply: 'Trợ giảng đang hết lượt trả lời. Em đợi một lát rồi hỏi lại, hoặc hỏi thầy cô nhé!' });
+      }
+      return res.status(502).json({ error: (j.error && j.error.message) || 'gemini_error' });
+    }
+
+    const finishReason = j.candidates?.[0]?.finishReason;
+    if (finishReason !== 'STOP') console.warn('finishReason:', finishReason, JSON.stringify(j.usageMetadata));
+
+    const reply = (j.candidates?.[0]?.content?.parts || [])
+      .filter(p => !p.thought)
+      .map(p => p.text || '')
+      .join('')
+      .trim();
     return res.status(200).json({ reply: reply || 'Mình chưa hiểu rõ câu hỏi, em hỏi lại cụ thể hơn nhé!' });
   } catch (e) {
+    console.error('Lỗi server:', e);
+    return res.status(500).json({ error: 'server_error' });
+  }
+};
     return res.status(500).json({ error: 'server_error' });
   }
 };
