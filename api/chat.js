@@ -66,6 +66,7 @@ module.exports = async (req, res) => {
       .filter(p => !p.thought)
       .map(p => p.text || '')
       .join('')
+            .replace(/\*\*/g, '')
       .trim();
     return res.status(200).json({ reply: reply || 'Mình chưa hiểu rõ câu hỏi, em hỏi lại cụ thể hơn nhé!' });
   } catch (e) {
