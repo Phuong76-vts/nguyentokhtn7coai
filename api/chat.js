@@ -73,6 +73,4 @@ module.exports = async (req, res) => {
     return res.status(500).json({ error: 'server_error' });
   }
 };
-    return res.status(500).json({ error: 'server_error' });
-  }
-};
+   
